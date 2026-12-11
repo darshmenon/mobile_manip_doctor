@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""CLI: attach to a running pickplace-rl-mobile stack and report health."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import time
+from collections import defaultdict
+from typing import Dict, List, Optional
+
+from mobile_manip_doctor.checks import (
+    Finding, rate_ok, service_findings, summarize, wbc_status_findings,
+)
+
+
+def _run_external(cmd: List[str], timeout: float) -> Finding:
+    exe = cmd[0]
+    if not shutil.which(exe):
+        return Finding('SKIP', 'EXT_MISSING', f'{exe} not on PATH',
+                       'pip install into ~/doctor-venv or source that venv')
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return Finding('WARN', 'EXT_TIMEOUT', f'{" ".join(cmd)} timed out')
+    level = 'OK' if proc.returncode == 0 else 'ERROR'
+    # keep the last non-empty line as a short message
+    lines = [ln for ln in (proc.stdout or proc.stderr or '').splitlines() if ln.strip()]
+    tail = lines[-1] if lines else f'exit {proc.returncode}'
+    return Finding(level, f'EXT_{exe.upper()}',
+                   f'{exe}: {tail[:160]}',
+                   're-run with --hints on that doctor for details')
+
+
+def _probe_ros(seconds: float, expect_waiting: bool) -> List[Finding]:
+    try:
+        import rclpy
+        from rclpy.node import Node
+        from sensor_msgs.msg import Image, JointState, PointCloud2, LaserScan
+        from nav_msgs.msg import Odometry
+        from std_msgs.msg import String
+    except ImportError as e:
+        return [Finding('ERROR', 'NO_RCLPY', f'rclpy unavailable: {e}',
+                        'source /opt/ros/humble/setup.bash first')]
+
+    findings: List[Finding] = []
+    counts: Dict[str, int] = defaultdict(int)
+    wbc_last: Optional[dict] = None
+
+    rclpy.init()
+    node = Node('mobile_manip_doctor')
+
+    def bump(name):
+        def _cb(_msg):
+            counts[name] += 1
+        return _cb
+
+    def on_wbc(msg: String):
+        nonlocal wbc_last
+        counts['wbc_status'] += 1
+        try:
+            wbc_last = json.loads(msg.data)
+        except Exception:
+            wbc_last = None
+
+    subs = [
+        ('/joint_states', JointState, 'joint_states'),
+        ('/odom', Odometry, 'odom'),
+        ('/scan', LaserScan, 'scan'),
+        ('/base_cam/color/image_raw', Image, 'base_rgb'),
+        ('/base_cam/depth/image_rect_raw', Image, 'base_depth'),
+        ('/base_cam/depth/color/points', PointCloud2, 'base_points'),
+        ('/wrist_cam/color/image_raw', Image, 'wrist_rgb'),
+        ('/wbc/status', String, None),
+    ]
+    for topic, typ, key in subs:
+        if key is None:
+            node.create_subscription(typ, topic, on_wbc, 10)
+        else:
+            node.create_subscription(typ, topic, bump(key), 10)
+
+    t0 = time.time()
+    while time.time() - t0 < seconds and rclpy.ok():
+        rclpy.spin_once(node, timeout_sec=0.1)
+
+    dt = max(time.time() - t0, 1e-3)
+    rates = {k: counts[k] / dt for k in counts}
+
+    findings.append(rate_ok(rates.get('joint_states'), 5.0, '/joint_states', 'JOINTS'))
+    findings.append(rate_ok(rates.get('odom'), 5.0, '/odom', 'ODOM'))
+    # scan / cameras are opt-in
+    if rates.get('scan', 0) > 0:
+        findings.append(rate_ok(rates.get('scan'), 1.0, '/scan', 'SCAN'))
+    else:
+        findings.append(Finding('WARN', 'SCAN_NONE', '/scan silent',
+                                'need nav world + lidar bridge for Nav2'))
+
+    if rates.get('base_rgb', 0) > 0:
+        findings.append(rate_ok(rates.get('base_rgb'), 1.0, '/base_cam/color/image_raw', 'BASE_RGB'))
+        findings.append(rate_ok(rates.get('base_depth'), 1.0,
+                                '/base_cam/depth/image_rect_raw', 'BASE_DEPTH'))
+        if rates.get('base_points', 0) > 0:
+            findings.append(rate_ok(rates.get('base_points'), 0.5,
+                                    '/base_cam/depth/color/points', 'BASE_POINTS'))
+        else:
+            findings.append(Finding(
+                'WARN', 'BASE_POINTS_NONE',
+                'RGB-D up but no /base_cam/depth/color/points',
+                'export ROBOT_CAMERAS_POINTS=1 before gazebo/wbc launch'))
+    else:
+        findings.append(Finding(
+            'WARN', 'BASE_CAM_NONE', 'base mast camera silent',
+            'export ROBOT_CAMERAS=base (or mast) ROBOT_CAMERAS_POINTS=1'))
+
+    if rates.get('wrist_rgb', 0) > 0:
+        findings.append(rate_ok(rates.get('wrist_rgb'), 1.0,
+                                '/wrist_cam/color/image_raw', 'WRIST_RGB'))
+
+    findings.extend(wbc_status_findings(wbc_last, expect_waiting=expect_waiting))
+
+    # services
+    names = node.get_service_names_and_types()
+    present = [n for n, _ in names]
+    findings.extend(service_findings(
+        present, ('/wbc/start_pick', '/nav_wbc_pick/run', '/apply_planning_scene')))
+
+    # MoveIt / Nav2 presence (cheap)
+    nodes = {n.split('/')[-1] for n in node.get_node_names()}
+    if 'move_group' in nodes:
+        findings.append(Finding('OK', 'MOVEIT_UP', 'move_group is running'))
+    else:
+        findings.append(Finding('WARN', 'MOVEIT_DOWN', 'move_group not running',
+                                'ros2 launch moveit_config move_group.launch.py use_sim_time:=true'))
+    if 'controller_server' in nodes or 'bt_navigator' in nodes:
+        findings.append(Finding('OK', 'NAV2_UP', 'Nav2 nodes seen'))
+    else:
+        findings.append(Finding('WARN', 'NAV2_DOWN', 'Nav2 not running',
+                                'ros2 launch pickplace_rl_mobile nav_map.launch.py'))
+
+    node.destroy_node()
+    rclpy.shutdown()
+    return findings
+
+
+def _print(findings: List[Finding], hints: bool):
+    for f in findings:
+        line = f'{f.level:5s} [{f.code}] {f.message}'
+        print(line)
+        if hints and f.hint and f.level in ('ERROR', 'WARN', 'SKIP'):
+            print(f'      -> {f.hint}')
+    print('---')
+    print(summarize(findings))
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--once', type=float, default=10.0,
+                    help='seconds to watch ROS topics (default 10)')
+    ap.add_argument('--hints', action='store_true')
+    ap.add_argument('--json', action='store_true')
+    ap.add_argument('--expect-waiting', action='store_true',
+                    help='WARN if WBC is already armed (Nav2 hand-over mode)')
+    ap.add_argument('--external', action='store_true', default=True,
+                    help='also run armdoc / nav2_doctor / slam_doctor / percept_doctor')
+    ap.add_argument('--no-external', action='store_true')
+    args = ap.parse_args(argv)
+
+    findings = _probe_ros(args.once, expect_waiting=args.expect_waiting)
+
+    if args.external and not args.no_external:
+        # short once-shots; each doctor exits non-zero on ERROR
+        ext = [
+            ['armdoc', '--once', '6', '--hints'],
+            ['nav2_doctor', '--once', '6', '--hints'],
+            ['slam_doctor', '--once', '6', '--hints'],
+            ['percept_doctor', '--once', '6', '--ns', '/base_cam', '--hints'],
+        ]
+        for cmd in ext:
+            findings.append(_run_external(cmd, timeout=max(20.0, args.once + 5)))
+
+    if args.json:
+        print(json.dumps([f.__dict__ for f in findings], indent=2))
+    else:
+        _print(findings, hints=args.hints)
+
+    return 1 if any(f.level == 'ERROR' for f in findings) else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

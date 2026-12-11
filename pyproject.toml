@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mobile_manip_doctor"
+version = "0.1.0"
+description = "Read-only health check for pickplace-rl-mobile (base + arm + cameras + Nav2/MoveIt)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+[project.scripts]
+mobile_manip_doctor = "mobile_manip_doctor.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["mobile_manip_doctor*"]
