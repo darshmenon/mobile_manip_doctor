@@ -14,3 +14,17 @@ mobile_manip_doctor --once 12 --hints
 ```
 
 Exit 0 = no ERROR findings; 1 = at least one ERROR; 2 = ROS / rclpy not available.
+
+## Demo
+
+Output from real runs against the simulated robot (replay rendered by `assets/render.py`, which also regenerates the images).
+
+Healthy stack:
+
+![healthy](assets/report_healthy.png)
+
+Missing pieces, each with a hint:
+
+![missing pieces](assets/report_down.png)
+
+Replay video: [assets/demo.mp4](assets/demo.mp4)

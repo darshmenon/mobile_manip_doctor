@@ -1,0 +1,15 @@
+OK    [JOINTS] /joint_states at 232.7 Hz
+OK    [ODOM] /odom at 11.1 Hz
+OK    [SCAN] /scan at 2.2 Hz
+OK    [BASE_RGB] /base_cam/color/image_raw at 2.2 Hz
+OK    [BASE_DEPTH] /base_cam/depth/image_rect_raw at 2.2 Hz
+OK    [BASE_POINTS] /base_cam/depth/color/points at 2.2 Hz
+OK    [WBC_IDLE] WBC idle (not armed)
+OK    [SRV_OK] /wbc/start_pick available
+WARN  [SRV_MISSING] /nav_wbc_pick/run not advertised
+      -> start the matching node (wbc_node / nav_wbc_pick)
+OK    [SRV_OK] /apply_planning_scene available
+OK    [MOVEIT_UP] move_group is running
+OK    [NAV2_UP] Nav2 nodes seen
+---
+0 ERROR, 1 WARN, 11 OK

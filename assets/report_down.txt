@@ -1,0 +1,25 @@
+OK    [JOINTS] /joint_states at 678.5 Hz
+OK    [ODOM] /odom at 36.5 Hz
+OK    [SCAN] /scan at 7.2 Hz
+OK    [BASE_RGB] /base_cam/color/image_raw at 7.2 Hz
+OK    [BASE_DEPTH] /base_cam/depth/image_rect_raw at 7.2 Hz
+OK    [BASE_POINTS] /base_cam/depth/color/points at 7.2 Hz
+WARN  [WBC_WAITING] WBC waiting for /wbc/start_pick
+      -> call /wbc/start_pick or /nav_wbc_pick/run after Nav2 arrives
+ERROR [TF_MISSING] map → odom missing
+      -> start slam_toolbox / nav_map.launch.py
+OK    [TF_EDGE] odom → dummy_root
+OK    [TF_EDGE] dummy_root → chassis_link
+OK    [TF_EDGE] chassis_link → base_link
+OK    [TF_EDGE] chassis_link → base_cam_link
+OK    [SRV_OK] /wbc/start_pick available
+WARN  [SRV_MISSING] /nav_wbc_pick/run not advertised
+      -> start the matching node (wbc_node / nav_wbc_pick)
+WARN  [SRV_MISSING] /apply_planning_scene not advertised
+      -> start the matching node (wbc_node / nav_wbc_pick)
+WARN  [MOVEIT_DOWN] move_group not running
+      -> ros2 launch moveit_config move_group.launch.py use_sim_time:=true
+WARN  [NAV2_DOWN] Nav2 not running
+      -> ros2 launch pickplace_rl_mobile nav_map.launch.py
+---
+1 ERROR, 5 WARN, 11 OK
