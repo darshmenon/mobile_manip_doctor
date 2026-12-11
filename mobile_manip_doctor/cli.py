@@ -13,7 +13,8 @@ from collections import defaultdict
 from typing import Dict, List, Optional
 
 from mobile_manip_doctor.checks import (
-    Finding, rate_ok, service_findings, summarize, wbc_status_findings,
+    Finding, rate_ok, service_findings, summarize, tf_chain_findings,
+    wbc_status_findings,
 )
 
 
@@ -40,9 +41,12 @@ def _probe_ros(seconds: float, expect_waiting: bool) -> List[Finding]:
     try:
         import rclpy
         from rclpy.node import Node
+        from rclpy.parameter import Parameter
+        from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy, HistoryPolicy
         from sensor_msgs.msg import Image, JointState, PointCloud2, LaserScan
         from nav_msgs.msg import Odometry
         from std_msgs.msg import String
+        from tf2_msgs.msg import TFMessage
     except ImportError as e:
         return [Finding('ERROR', 'NO_RCLPY', f'rclpy unavailable: {e}',
                         'source /opt/ros/humble/setup.bash first')]
@@ -50,9 +54,18 @@ def _probe_ros(seconds: float, expect_waiting: bool) -> List[Finding]:
     findings: List[Finding] = []
     counts: Dict[str, int] = defaultdict(int)
     wbc_last: Optional[dict] = None
+    tf_edges = set()
+
+    static_qos = QoSProfile(
+        depth=100,
+        durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        reliability=ReliabilityPolicy.RELIABLE,
+        history=HistoryPolicy.KEEP_LAST,
+    )
 
     rclpy.init()
     node = Node('mobile_manip_doctor')
+    node.set_parameters([Parameter('use_sim_time', Parameter.Type.BOOL, True)])
 
     def bump(name):
         def _cb(_msg):
@@ -66,6 +79,10 @@ def _probe_ros(seconds: float, expect_waiting: bool) -> List[Finding]:
             wbc_last = json.loads(msg.data)
         except Exception:
             wbc_last = None
+
+    def on_tf(msg: TFMessage):
+        for t in msg.transforms:
+            tf_edges.add((t.header.frame_id, t.child_frame_id))
 
     subs = [
         ('/joint_states', JointState, 'joint_states'),
@@ -82,6 +99,8 @@ def _probe_ros(seconds: float, expect_waiting: bool) -> List[Finding]:
             node.create_subscription(typ, topic, on_wbc, 10)
         else:
             node.create_subscription(typ, topic, bump(key), 10)
+    node.create_subscription(TFMessage, '/tf', on_tf, 100)
+    node.create_subscription(TFMessage, '/tf_static', on_tf, static_qos)
 
     t0 = time.time()
     while time.time() - t0 < seconds and rclpy.ok():
@@ -121,6 +140,15 @@ def _probe_ros(seconds: float, expect_waiting: bool) -> List[Finding]:
                                 '/wrist_cam/color/image_raw', 'WRIST_RGB'))
 
     findings.extend(wbc_status_findings(wbc_last, expect_waiting=expect_waiting))
+
+    # TF: map→odom→dummy_root→chassis→base (Nav2 + MoveIt need the full chain)
+    findings.extend(tf_chain_findings(tf_edges, [
+        ('map', 'odom'),
+        ('odom', 'dummy_root'),
+        ('dummy_root', 'chassis_link'),
+        ('chassis_link', 'base_link'),
+        ('chassis_link', 'base_cam_link'),
+    ]))
 
     # services
     names = node.get_service_names_and_types()

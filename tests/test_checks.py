@@ -1,4 +1,6 @@
-from mobile_manip_doctor.checks import rate_ok, summarize, wbc_status_findings
+from mobile_manip_doctor.checks import (
+    Finding, rate_ok, summarize, tf_chain_findings, wbc_status_findings,
+)
 
 
 def test_rate_ok():
@@ -16,7 +18,13 @@ def test_wbc_waiting_vs_armed():
     assert any(f.code == 'WBC_PLACE_FAIL' for f in fail)
 
 
+def test_tf_chain_detects_missing_odom_link():
+    edges = {('map', 'odom'), ('dummy_root', 'chassis_link'), ('chassis_link', 'base_link')}
+    found = tf_chain_findings(edges, [('odom', 'dummy_root'), ('map', 'odom')])
+    assert any(f.code == 'TF_MISSING' and 'odom' in f.message for f in found)
+    assert any(f.code == 'TF_EDGE' and f.message.startswith('map') for f in found)
+
+
 def test_summarize():
-    from mobile_manip_doctor.checks import Finding
     s = summarize([Finding('ERROR', 'A', 'a'), Finding('OK', 'B', 'b')])
     assert '1 ERROR' in s and '1 OK' in s

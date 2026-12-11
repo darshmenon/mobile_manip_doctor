@@ -69,6 +69,34 @@ def service_findings(present: Iterable[str], required: Iterable[str]) -> List[Fi
     return out
 
 
+def tf_chain_findings(edges: Iterable[tuple], required: Iterable[tuple]) -> List[Finding]:
+    """edges: iterable of (parent, child). required: pairs that must exist."""
+    have = {(a, b) for a, b in edges}
+    out: List[Finding] = []
+    for a, b in required:
+        if (a, b) in have:
+            out.append(Finding('OK', 'TF_EDGE', f'{a} → {b}'))
+        else:
+            if a == 'map':
+                hint = 'start slam_toolbox / nav_map.launch.py'
+            elif a == 'odom':
+                hint = 'add gz OdometryPublisher with tf_topic=/tf and robot_base_frame=dummy_root'
+            else:
+                hint = 'check robot_state_publisher + joint_states (URDF fixed/dynamic TF)'
+            out.append(Finding('ERROR', 'TF_MISSING', f'{a} → {b} missing', hint))
+    # dual parent of chassis is a classic break
+    parents = {}
+    for a, b in have:
+        parents.setdefault(b, []).append(a)
+    for child, pars in parents.items():
+        if child == 'chassis_link' and len(pars) > 1:
+            out.append(Finding(
+                'ERROR', 'TF_DUAL_PARENT',
+                f'chassis_link has parents {pars}',
+                'odom TF child must be dummy_root, not chassis_link'))
+    return out
+
+
 def summarize(findings: List[Finding]) -> str:
     errors = sum(1 for f in findings if f.level == 'ERROR')
     warns = sum(1 for f in findings if f.level == 'WARN')
