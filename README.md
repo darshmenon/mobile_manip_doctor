@@ -13,6 +13,12 @@ mobile_manip_doctor --once 12 --hints
 # or: python3 -m mobile_manip_doctor --once 12 --hints
 ```
 
+If the doctor hangs with no output, the stack is probably using the UDP-only DDS profile from the Gazebo launch. Point the doctor at the same file:
+
+```bash
+export FASTRTPS_DEFAULT_PROFILES_FILE=~/pickplace-rl-mobile/src/pickplace_rl_mobile/config/fastdds_no_shm.xml
+```
+
 Exit 0 = no ERROR findings; 1 = at least one ERROR; 2 = ROS / rclpy not available.
 
 ## Demo
