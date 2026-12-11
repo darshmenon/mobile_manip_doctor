@@ -76,9 +76,10 @@ def _probe_ros(seconds: float, expect_waiting: bool) -> List[Finding]:
         nonlocal wbc_last
         counts['wbc_status'] += 1
         try:
-            wbc_last = json.loads(msg.data)
-        except Exception:
-            wbc_last = None
+            data = json.loads(msg.data)
+        except ValueError:
+            data = None
+        wbc_last = data if isinstance(data, dict) else None
 
     def on_tf(msg: TFMessage):
         for t in msg.transforms:
@@ -100,11 +101,19 @@ def _probe_ros(seconds: float, expect_waiting: bool) -> List[Finding]:
         else:
             node.create_subscription(typ, topic, bump(key), 10)
     node.create_subscription(TFMessage, '/tf', on_tf, 100)
+    # match the publisher's durability so a volatile (Gazebo) static publisher
+    # is not rejected as incompatible QoS
+    pubs = node.get_publishers_info_by_topic('/tf_static')
+    if pubs and all(p.qos_profile.durability == DurabilityPolicy.VOLATILE for p in pubs):
+        static_qos.durability = DurabilityPolicy.VOLATILE
     node.create_subscription(TFMessage, '/tf_static', on_tf, static_qos)
 
     t0 = time.time()
-    while time.time() - t0 < seconds and rclpy.ok():
-        rclpy.spin_once(node, timeout_sec=0.1)
+    try:
+        while time.time() - t0 < seconds and rclpy.ok():
+            rclpy.spin_once(node, timeout_sec=0.1)
+    except KeyboardInterrupt:
+        pass
 
     dt = max(time.time() - t0, 1e-3)
     rates = {k: counts[k] / dt for k in counts}
@@ -215,6 +224,8 @@ def main(argv=None) -> int:
     else:
         _print(findings, hints=args.hints)
 
+    if any(f.code == 'NO_RCLPY' for f in findings):
+        return 2
     return 1 if any(f.level == 'ERROR' for f in findings) else 0
 
 

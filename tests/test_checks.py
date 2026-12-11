@@ -11,7 +11,7 @@ def test_rate_ok():
 
 def test_wbc_waiting_vs_armed():
     idle = wbc_status_findings({'armed': False, 'done': False})
-    assert any(f.code == 'WBC_IDLE' for f in idle)
+    assert [f.code for f in idle] == ['WBC_WAITING']
     early = wbc_status_findings({'armed': True, 'done': False}, expect_waiting=True)
     assert any(f.code == 'WBC_ARMED_EARLY' for f in early)
     fail = wbc_status_findings({'armed': False, 'done': True, 'place_ok': False})
@@ -28,3 +28,12 @@ def test_tf_chain_detects_missing_odom_link():
 def test_summarize():
     s = summarize([Finding('ERROR', 'A', 'a'), Finding('OK', 'B', 'b')])
     assert '1 ERROR' in s and '1 OK' in s
+
+
+def test_wbc_idle_is_not_both_warn_and_ok():
+    from mobile_manip_doctor.checks import wbc_status_findings
+    codes = [f.code for f in wbc_status_findings({'armed': False, 'done': False})]
+    assert codes == ['WBC_WAITING']
+    codes = [f.code for f in wbc_status_findings({'armed': False, 'done': False},
+                                                  expect_waiting=True)]
+    assert codes == ['WBC_IDLE']

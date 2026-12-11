@@ -52,9 +52,18 @@ def wbc_status_findings(status: Optional[dict], expect_waiting: bool = False) ->
     if armed and not done:
         out.append(Finding('OK', 'WBC_ARMED',
                            f'WBC armed, phase={status.get("phase")}'))
-    if not armed and not done:
+    if expect_waiting and not armed and not done:
         out.append(Finding('OK', 'WBC_IDLE', 'WBC idle (not armed)'))
     return out
+
+
+_SERVICE_HINTS = {
+    '/wbc/start_pick': 'start wbc_node (wbc_pickplace.launch.py)',
+    '/nav_wbc_pick/run': 'ros2 launch pickplace_rl_mobile nav_wbc_pick.launch.py',
+    '/apply_planning_scene':
+        'ros2 launch moveit_config move_group.launch.py use_sim_time:=true '
+        '(or nav_wbc_pick.launch.py moveit:=true)',
+}
 
 
 def service_findings(present: Iterable[str], required: Iterable[str]) -> List[Finding]:
@@ -64,8 +73,9 @@ def service_findings(present: Iterable[str], required: Iterable[str]) -> List[Fi
         if name in have:
             out.append(Finding('OK', 'SRV_OK', f'{name} available'))
         else:
-            out.append(Finding('WARN', 'SRV_MISSING', f'{name} not advertised',
-                               'start the matching node (wbc_node / nav_wbc_pick)'))
+            out.append(Finding(
+                'WARN', 'SRV_MISSING', f'{name} not advertised',
+                _SERVICE_HINTS.get(name, 'start the matching node')))
     return out
 
 
