@@ -21,6 +21,19 @@ export FASTRTPS_DEFAULT_PROFILES_FILE=~/pickplace-rl-mobile/src/pickplace_rl_mob
 
 Exit 0 = no ERROR findings; 1 = at least one ERROR; 2 = ROS / rclpy not available.
 
+## Checks
+
+| Code | Level when it fails | Meaning |
+| --- | --- | --- |
+| `JOINTS`, `ODOM`, `SCAN`, `BASE_*` | WARN | topic silent or slow |
+| `TF_MISSING`, `TF_DUAL_PARENT` | ERROR | broken map, odom, base or camera transform chain |
+| `WBC_WAITING`, `WBC_ARMED_EARLY`, `WBC_PLACE_FAIL` | WARN / ERROR | whole-body controller state |
+| `CTRL_MISSING`, `CTRL_INACTIVE` | ERROR | arm, gripper or joint state controller not active |
+| `PLANNER_FALLBACK` | ERROR | `move_group` fell back to a planner such as CHOMP |
+| `STATE_IN_COLLISION` | ERROR | arm start state in collision, so planning fails |
+| `OCTOMAP_MOVES` | ERROR | octomap not in `odom`, so objects move with the base |
+| `SRV_MISSING`, `MOVEIT_DOWN`, `NAV2_DOWN` | WARN | a node or service is not up |
+
 ## Demo
 
 Output from real runs against the simulated robot (replay rendered by `assets/render.py`, which also regenerates the images).

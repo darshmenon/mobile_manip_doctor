@@ -13,9 +13,76 @@ from collections import defaultdict
 from typing import Dict, List, Optional
 
 from mobile_manip_doctor.checks import (
-    Finding, rate_ok, service_findings, summarize, tf_chain_findings,
+    Finding, controller_findings, octomap_frame_findings, planner_findings, rate_ok,
+    service_findings, state_validity_findings, summarize, tf_chain_findings,
     wbc_status_findings,
 )
+
+
+def _call(rclpy, node, srv_type, name, request, timeout=3.0):
+    """Call a service once; return the response or None when it is missing or slow."""
+    client = node.create_client(srv_type, name)
+    try:
+        if not client.wait_for_service(timeout_sec=timeout):
+            return None
+        fut = client.call_async(request)
+        rclpy.spin_until_future_complete(node, fut, timeout_sec=timeout)
+        return fut.result() if fut.done() else None
+    finally:
+        node.destroy_client(client)
+
+
+def _probe_moveit(rclpy, node, joint_state) -> List[Finding]:
+    """Read-only MoveIt checks: planner plugin, start-state validity, octomap frame."""
+    from moveit_msgs.msg import PlanningSceneComponents, RobotState
+    from moveit_msgs.srv import GetPlanningScene, GetStateValidity
+    from rcl_interfaces.srv import GetParameters
+    out: List[Finding] = []
+
+    def _get(names):
+        r = GetParameters.Request()
+        r.names = names
+        return _call(rclpy, node, GetParameters, '/move_group/get_parameters', r)
+
+    # Humble keeps the plugin under the pipeline namespace, e.g. ompl.planning_plugin
+    res = _get(['default_planning_pipeline'])
+    pipeline = (res.values[0].string_value if res and res.values else '') or 'ompl'
+    names = [f'{pipeline}.planning_plugin', 'planning_plugin']
+    plugin = None
+    for name in names:  # one at a time: an undeclared name makes the node drop the reply
+        res = _get([name])
+        if res and res.values and res.values[0].string_value:
+            plugin = res.values[0].string_value
+            break
+    out.extend(planner_findings(plugin))
+
+    if joint_state is not None:
+        req = GetStateValidity.Request()
+        req.group_name = 'arm'
+        req.robot_state = RobotState(joint_state=joint_state)
+        res = _call(rclpy, node, GetStateValidity, '/check_state_validity', req)
+        valid = None if res is None else bool(res.valid)
+        pairs = [f'{c.contact_body_1}/{c.contact_body_2}' for c in
+                 (res.contacts if res else [])]
+        out.extend(state_validity_findings(valid, pairs))
+
+    req = GetPlanningScene.Request()
+    req.components.components = PlanningSceneComponents.WORLD_OBJECT_GEOMETRY
+    res = _call(rclpy, node, GetPlanningScene, '/get_planning_scene', req)
+    frame = None
+    if res is not None:
+        octo = res.scene.world.octomap.header.frame_id
+        frame = octo or None
+    out.extend(octomap_frame_findings(frame))
+    return out
+
+
+def _probe_controllers(rclpy, node) -> List[Finding]:
+    from controller_manager_msgs.srv import ListControllers
+    res = _call(rclpy, node, ListControllers,
+                '/controller_manager/list_controllers', ListControllers.Request())
+    states = None if res is None else {c.name: c.state for c in res.controller}
+    return controller_findings(states)
 
 
 def _run_external(cmd: List[str], timeout: float) -> Finding:
@@ -54,6 +121,7 @@ def _probe_ros(seconds: float, expect_waiting: bool) -> List[Finding]:
     findings: List[Finding] = []
     counts: Dict[str, int] = defaultdict(int)
     wbc_last: Optional[dict] = None
+    last_joints = None
     tf_edges = set()
 
     static_qos = QoSProfile(
@@ -69,7 +137,10 @@ def _probe_ros(seconds: float, expect_waiting: bool) -> List[Finding]:
 
     def bump(name):
         def _cb(_msg):
+            nonlocal last_joints
             counts[name] += 1
+            if name == 'joint_states':
+                last_joints = _msg
         return _cb
 
     def on_wbc(msg: String):
@@ -172,6 +243,9 @@ def _probe_ros(seconds: float, expect_waiting: bool) -> List[Finding]:
     else:
         findings.append(Finding('WARN', 'MOVEIT_DOWN', 'move_group not running',
                                 'ros2 launch moveit_config move_group.launch.py use_sim_time:=true'))
+    findings.extend(_probe_controllers(rclpy, node))
+    if 'move_group' in nodes:
+        findings.extend(_probe_moveit(rclpy, node, last_joints))
     if 'controller_server' in nodes or 'bt_navigator' in nodes:
         findings.append(Finding('OK', 'NAV2_UP', 'Nav2 nodes seen'))
     else:

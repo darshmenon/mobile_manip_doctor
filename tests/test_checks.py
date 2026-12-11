@@ -35,5 +35,37 @@ def test_wbc_idle_is_not_both_warn_and_ok():
     codes = [f.code for f in wbc_status_findings({'armed': False, 'done': False})]
     assert codes == ['WBC_WAITING']
     codes = [f.code for f in wbc_status_findings({'armed': False, 'done': False},
-                                                  expect_waiting=True)]
+                                                 expect_waiting=True)]
     assert codes == ['WBC_IDLE']
+
+
+def test_controller_findings():
+    from mobile_manip_doctor.checks import controller_findings
+    ok = controller_findings({'joint_state_broadcaster': 'active',
+                              'arm_controller': 'active', 'gripper_controller': 'active'})
+    assert all(f.level == 'OK' for f in ok)
+    bad = controller_findings({'joint_state_broadcaster': 'active', 'arm_controller': 'inactive'})
+    assert [f.code for f in bad] == ['CTRL_ACTIVE', 'CTRL_INACTIVE', 'CTRL_MISSING']
+    assert controller_findings(None)[0].code == 'CTRL_UNKNOWN'
+
+
+def test_planner_findings():
+    from mobile_manip_doctor.checks import planner_findings
+    assert planner_findings('ompl_interface/OMPLPlanner')[0].level == 'OK'
+    assert planner_findings('chomp_interface/CHOMPPlanner')[0].code == 'PLANNER_FALLBACK'
+    assert planner_findings(None)[0].code == 'PLANNER_UNKNOWN'
+
+
+def test_state_validity_findings():
+    from mobile_manip_doctor.checks import state_validity_findings
+    assert state_validity_findings(True)[0].code == 'STATE_VALID'
+    bad = state_validity_findings(False, ['base_link_inertia/shoulder_link'])
+    assert bad[0].code == 'STATE_IN_COLLISION' and 'shoulder_link' in bad[0].message
+    assert state_validity_findings(None)[0].code == 'STATE_UNKNOWN'
+
+
+def test_octomap_frame_findings():
+    from mobile_manip_doctor.checks import octomap_frame_findings
+    assert octomap_frame_findings('odom')[0].level == 'OK'
+    assert octomap_frame_findings('dummy_root')[0].code == 'OCTOMAP_MOVES'
+    assert octomap_frame_findings(None)[0].code == 'OCTOMAP_NONE'

@@ -112,3 +112,57 @@ def summarize(findings: List[Finding]) -> str:
     warns = sum(1 for f in findings if f.level == 'WARN')
     oks = sum(1 for f in findings if f.level == 'OK')
     return f'{errors} ERROR, {warns} WARN, {oks} OK'
+
+
+REQUIRED_CONTROLLERS = ('joint_state_broadcaster', 'arm_controller', 'gripper_controller')
+
+
+def controller_findings(states: Optional[dict],
+                        required: Iterable[str] = REQUIRED_CONTROLLERS) -> List[Finding]:
+    """states: {controller name: state string}, or None when the service was unreachable."""
+    if states is None:
+        return [Finding('WARN', 'CTRL_UNKNOWN', 'controller_manager not reachable',
+                        'is gazebo up? ros2 control list_controllers should answer')]
+    out: List[Finding] = []
+    for name in required:
+        st = states.get(name)
+        if st == 'active':
+            out.append(Finding('OK', 'CTRL_ACTIVE', f'{name} active'))
+        elif st is None:
+            out.append(Finding('ERROR', 'CTRL_MISSING', f'{name} not loaded',
+                               'check ros2_control config and the controller spawners'))
+        else:
+            out.append(Finding('ERROR', 'CTRL_INACTIVE', f'{name} is {st}',
+                               f'ros2 control set_controller_state {name} active'))
+    return out
+
+
+def planner_findings(plugin: Optional[str]) -> List[Finding]:
+    """The Humble move_group reads planning_plugin as a string; a list is ignored."""
+    if plugin is None:
+        return [Finding('WARN', 'PLANNER_UNKNOWN', 'could not read move_group planning_plugin')]
+    if 'ompl' in plugin.lower() or 'pilz' in plugin.lower() or 'stomp' in plugin.lower():
+        return [Finding('OK', 'PLANNER_OK', f'planning plugin {plugin}')]
+    return [Finding('ERROR', 'PLANNER_FALLBACK', f'move_group is using {plugin or "nothing"}',
+                    'set planning_plugin as a string (not planning_plugins) in the planner yaml')]
+
+
+def state_validity_findings(valid: Optional[bool], contacts: Iterable[str] = ()) -> List[Finding]:
+    if valid is None:
+        return [Finding('WARN', 'STATE_UNKNOWN', '/check_state_validity not answering')]
+    if valid:
+        return [Finding('OK', 'STATE_VALID', 'current arm state is collision free')]
+    pairs = ', '.join(list(contacts)[:4]) or 'unknown pairs'
+    return [Finding('ERROR', 'STATE_IN_COLLISION', f'arm start state in collision: {pairs}',
+                    'add disable_collisions pairs to the SRDF; planning fails from this state')]
+
+
+def octomap_frame_findings(frame: Optional[str]) -> List[Finding]:
+    """Boxes must live in odom, not the robot frame, or they move with the base."""
+    if frame is None:
+        return [Finding('WARN', 'OCTOMAP_NONE', 'no octomap in the planning scene',
+                        'needs sensors_3d.yaml and the /base_cam/depth/color/points cloud')]
+    if frame == 'odom':
+        return [Finding('OK', 'OCTOMAP_FRAME', 'octomap is fixed in odom')]
+    return [Finding('ERROR', 'OCTOMAP_MOVES', f'octomap frame is {frame}, not odom',
+                    'add the planar odom virtual joint to the SRDF so objects stay in the world')]
