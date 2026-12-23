@@ -15,7 +15,7 @@ from typing import Dict, List, Optional
 from mobile_manip_doctor.checks import (
     Finding, controller_findings, octomap_frame_findings, planner_findings, rate_ok,
     service_findings, state_validity_findings, summarize, tf_chain_findings,
-    wbc_status_findings,
+    wbc_status_findings, cross_findings, to_diagnostics,
 )
 
 
@@ -257,6 +257,43 @@ def _probe_ros(seconds: float, expect_waiting: bool) -> List[Finding]:
     return findings
 
 
+def _publish_diagnostics(findings: List[Finding]):
+    """One-shot publish of the findings on /diagnostics. Returns a Finding when it cannot."""
+    try:
+        import rclpy
+        from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
+    except ImportError as e:
+        return Finding('WARN', 'DIAG_NO_MSGS', f'cannot publish /diagnostics: {e}')
+    rclpy.init()
+    node = rclpy.create_node('mobile_manip_doctor_diag')
+    pub = node.create_publisher(DiagnosticArray, '/diagnostics', 10)
+    msg = DiagnosticArray()
+    msg.header.stamp = node.get_clock().now().to_msg()
+    for d in to_diagnostics(findings):
+        msg.status.append(DiagnosticStatus(level=bytes([d['level']]), name=d['name'], message=d['message'],
+                                           hardware_id=d['hardware_id']))
+    for _ in range(5):                  # give discovery a moment so a subscriber sees it
+        pub.publish(msg)
+        rclpy.spin_once(node, timeout_sec=0.2)
+    node.destroy_node()
+    rclpy.shutdown()
+    return None
+
+
+def load_findings(path: str) -> List[Finding]:
+    """Findings from a saved `--json` run (a file, or '-' for stdin), so they can be re-checked without ROS."""
+    text = sys.stdin.read() if path == '-' else open(path).read()
+    data = json.loads(text)
+    if not isinstance(data, list):
+        raise ValueError('expected a JSON list of findings (output of --json)')
+    out = []
+    for d in data:
+        if not isinstance(d, dict) or not {'level', 'code', 'message'} <= set(d):
+            raise ValueError(f'not a finding: {d!r}')
+        out.append(Finding(d['level'], d['code'], d['message'], d.get('hint', '')))
+    return out
+
+
 def _print(findings: List[Finding], hints: bool):
     for f in findings:
         line = f'{f.level:5s} [{f.code}] {f.message}'
@@ -267,12 +304,32 @@ def _print(findings: List[Finding], hints: bool):
     print(summarize(findings))
 
 
+def exit_code_of(findings) -> int:
+    if any(f.code == 'NO_RCLPY' for f in findings):
+        return 2
+    return 1 if any(f.level == 'ERROR' for f in findings) else 0
+
+
+def envelope_json(findings) -> dict:
+    """Shared doctor schema (ros2-doctor-tools/docs/json_schema.md); a finding's hint goes into evidence."""
+    from . import _doctor_json as dj
+    return dj.shared_fields('mobile_manip_doctor', dj.pkg_version('mobile_manip_doctor'),
+                            [dj.finding(f.code, f.level, f.message, {'hint': f.hint} if f.hint else None) for f in findings],
+                            exit_code_of(findings))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--once', type=float, default=10.0,
                     help='seconds to watch ROS topics (default 10)')
     ap.add_argument('--hints', action='store_true')
     ap.add_argument('--json', action='store_true')
+    ap.add_argument('--json-envelope', action='store_true',
+                    help='print the shared doctor JSON object (schema_version, tool, status, exit_code, findings) instead of the --json list')
+    ap.add_argument('--diagnostics', action='store_true',
+                    help='also publish the findings once as diagnostic_msgs/DiagnosticArray on /diagnostics')
+    ap.add_argument('--from-file', metavar='FILE',
+                    help='do not touch ROS: re-check findings saved earlier with --json (cross-checks, summary, exit code)')
     ap.add_argument('--expect-waiting', action='store_true',
                     help='WARN if WBC is already armed (Nav2 hand-over mode)')
     ap.add_argument('--external', action='store_true', default=True,
@@ -280,7 +337,16 @@ def main(argv=None) -> int:
     ap.add_argument('--no-external', action='store_true')
     args = ap.parse_args(argv)
 
-    findings = _probe_ros(args.once, expect_waiting=args.expect_waiting)
+    if args.from_file:
+        try:
+            findings = load_findings(args.from_file)
+        except (OSError, ValueError) as e:
+            print(f'mobile_manip_doctor: {e}', file=sys.stderr)
+            return 2
+        findings = [f for f in findings if not f.code.startswith('CROSS_')]    # recomputed below
+        args.external = False
+    else:
+        findings = _probe_ros(args.once, expect_waiting=args.expect_waiting)
 
     if args.external and not args.no_external:
         # short once-shots; each doctor exits non-zero on ERROR
@@ -293,14 +359,20 @@ def main(argv=None) -> int:
         for cmd in ext:
             findings.append(_run_external(cmd, timeout=max(20.0, args.once + 5)))
 
-    if args.json:
+    findings.extend(cross_findings(findings))
+    if args.diagnostics:
+        problem = _publish_diagnostics(findings)
+        if problem:
+            findings.append(problem)
+
+    if args.json_envelope:
+        print(json.dumps(envelope_json(findings), indent=2))
+    elif args.json:
         print(json.dumps([f.__dict__ for f in findings], indent=2))
     else:
         _print(findings, hints=args.hints)
 
-    if any(f.code == 'NO_RCLPY' for f in findings):
-        return 2
-    return 1 if any(f.level == 'ERROR' for f in findings) else 0
+    return exit_code_of(findings)
 
 
 if __name__ == '__main__':

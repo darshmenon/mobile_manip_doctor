@@ -166,3 +166,32 @@ def octomap_frame_findings(frame: Optional[str]) -> List[Finding]:
         return [Finding('OK', 'OCTOMAP_FRAME', 'octomap is fixed in odom')]
     return [Finding('ERROR', 'OCTOMAP_MOVES', f'octomap frame is {frame}, not odom',
                     'add the planar odom virtual joint to the SRDF so objects stay in the world')]
+
+
+def cross_findings(findings: List[Finding]) -> List[Finding]:
+    """Combine findings from different doctors into a likely shared cause. Pure; works on a finished list."""
+    bad = {f.code for f in findings if f.level == 'ERROR'}
+    codes = {f.code for f in findings}
+    out: List[Finding] = []
+    if 'EXT_PERCEPT_DOCTOR' in bad and bad & {'EXT_NAV2_DOCTOR', 'EXT_SLAM_DOCTOR'}:
+        out.append(Finding('ERROR', 'CROSS_PERCEPTION_ROOT',
+                           'base camera problem together with a navigation or SLAM error',
+                           'fix the camera stream first: nav and SLAM errors are probably downstream of it'))
+    if 'EXT_NAV2_DOCTOR' in bad and 'EXT_ARMDOC' in bad:
+        out.append(Finding('ERROR', 'CROSS_BASE_AND_ARM',
+                           'both the base (nav2) and the arm report errors',
+                           'check what both share first: sim load, /clock, or the controller manager'))
+    if 'EXT_NAV2_DOCTOR' in bad and 'WBC_ARMED_EARLY' in codes:
+        out.append(Finding('WARN', 'CROSS_NAV_WHILE_ARMED',
+                           'whole-body control is armed while navigation reports errors',
+                           'wait for Nav2 to finish before arming, or disarm and re-run'))
+    return out
+
+
+_DIAG_LEVEL = {'OK': 0, 'WARN': 1, 'ERROR': 2, 'SKIP': 3}
+
+
+def to_diagnostics(findings: List[Finding], hardware_id: str = 'mobile_manip'):
+    """Findings as plain dicts shaped like diagnostic_msgs/DiagnosticStatus (level 0 OK, 1 WARN, 2 ERROR, 3 STALE)."""
+    return [{'name': f'mobile_manip_doctor/{f.code}', 'level': _DIAG_LEVEL.get(f.level, 1),
+             'message': f.message, 'hardware_id': hardware_id} for f in findings]

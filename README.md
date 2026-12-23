@@ -47,3 +47,22 @@ Missing pieces, each with a hint:
 ![missing pieces](assets/report_down.png)
 
 Replay video: [assets/demo.mp4](assets/demo.mp4)
+
+## Saved runs
+
+`mobile_manip_doctor --json > run.json` saves a run; `mobile_manip_doctor --from-file run.json` re-checks it later without ROS (cross-doctor findings, summary and exit code).
+
+## Tested on
+
+Only what was actually run (dates are when):
+- 2026-12-19: the unit tests (`python3 -m pytest -q`), 9 pass, Python 3.10 on Ubuntu 22.04, no ROS simulation. Results described elsewhere in this README were produced by the author earlier and were not rerun on this date.
+
+## Works well with
+
+| Repo | How |
+|---|---|
+| [nav2_doctor](https://github.com/darshmenon/nav2_doctor) | base side |
+| [armdoc](https://github.com/darshmenon/armdoc) | arm side |
+| [pickplace-rl-mobile-manipulator](https://github.com/darshmenon/pickplace-rl-mobile-manipulator) | robot it checks |
+
+More robotics tools and stacks: [github.com/darshmenon](https://github.com/darshmenon?tab=repositories). If this helps you, a star on the repos you use is appreciated.
