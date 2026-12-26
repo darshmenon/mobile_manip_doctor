@@ -12,6 +12,7 @@ import time
 from collections import defaultdict
 from typing import Dict, List, Optional
 
+from mobile_manip_doctor import __version__
 from mobile_manip_doctor.checks import (
     Finding, controller_findings, octomap_frame_findings, planner_findings, rate_ok,
     service_findings, state_validity_findings, summarize, tf_chain_findings,
@@ -313,7 +314,7 @@ def exit_code_of(findings) -> int:
 def envelope_json(findings) -> dict:
     """Shared doctor schema (ros2-doctor-tools/docs/json_schema.md); a finding's hint goes into evidence."""
     from . import _doctor_json as dj
-    return dj.shared_fields('mobile_manip_doctor', dj.pkg_version('mobile_manip_doctor'),
+    return dj.shared_fields('mobile_manip_doctor', __version__,
                             [dj.finding(f.code, f.level, f.message, {'hint': f.hint} if f.hint else None)
                              for f in findings],
                             exit_code_of(findings))
