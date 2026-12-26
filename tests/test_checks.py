@@ -102,9 +102,11 @@ def test_cross_findings():
 
 def test_envelope_json_follows_shared_schema():
     from mobile_manip_doctor.cli import envelope_json
-    fs = [Finding('ERROR', 'WBC_DEAD', 'no status', 'restart it'), Finding('WARN', 'W', 'w'), Finding('SKIP', 'S', 's')]
+    fs = [Finding('ERROR', 'WBC_DEAD', 'no status', 'restart it'),
+          Finding('WARN', 'W', 'w'), Finding('SKIP', 'S', 's')]
     e = envelope_json(fs)
-    assert e['schema_version'] == 1 and e['tool'] == 'mobile_manip_doctor' and e['status'] == 'error' and e['exit_code'] == 1
+    assert e['schema_version'] == 1 and e['tool'] == 'mobile_manip_doctor'
+    assert e['status'] == 'error' and e['exit_code'] == 1
     assert [(f['code'], f['severity'], f['message']) for f in e['findings']] == [
         ('WBC_DEAD', 'error', 'no status'), ('W', 'warn', 'w'), ('S', 'info', 's')]
     assert e['findings'][0]['evidence'] == {'hint': 'restart it'} and e['findings'][1]['evidence'] == {}
@@ -115,7 +117,8 @@ def test_envelope_json_follows_shared_schema():
 def test_from_file_roundtrip(tmp_path, capsys):
     import json
     from mobile_manip_doctor import cli
-    saved = [Finding('ERROR', 'EXT_NAV2_DOCTOR', 'n', 'h').__dict__, Finding('ERROR', 'EXT_ARMDOC', 'a').__dict__]
+    saved = [Finding('ERROR', 'EXT_NAV2_DOCTOR', 'n', 'h').__dict__,
+             Finding('ERROR', 'EXT_ARMDOC', 'a').__dict__]
     p = tmp_path / 'run.json'
     p.write_text(json.dumps(saved))
     assert cli.main(['--from-file', str(p), '--json']) == 1

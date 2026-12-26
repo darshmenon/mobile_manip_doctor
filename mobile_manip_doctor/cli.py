@@ -281,7 +281,7 @@ def _publish_diagnostics(findings: List[Finding]):
 
 
 def load_findings(path: str) -> List[Finding]:
-    """Findings from a saved `--json` run (a file, or '-' for stdin), so they can be re-checked without ROS."""
+    """Findings from a saved `--json` run (file, or '-' for stdin) to re-check without ROS."""
     text = sys.stdin.read() if path == '-' else open(path).read()
     data = json.loads(text)
     if not isinstance(data, list):
@@ -314,7 +314,8 @@ def envelope_json(findings) -> dict:
     """Shared doctor schema (ros2-doctor-tools/docs/json_schema.md); a finding's hint goes into evidence."""
     from . import _doctor_json as dj
     return dj.shared_fields('mobile_manip_doctor', dj.pkg_version('mobile_manip_doctor'),
-                            [dj.finding(f.code, f.level, f.message, {'hint': f.hint} if f.hint else None) for f in findings],
+                            [dj.finding(f.code, f.level, f.message, {'hint': f.hint} if f.hint else None)
+                             for f in findings],
                             exit_code_of(findings))
 
 
@@ -325,11 +326,13 @@ def main(argv=None) -> int:
     ap.add_argument('--hints', action='store_true')
     ap.add_argument('--json', action='store_true')
     ap.add_argument('--json-envelope', action='store_true',
-                    help='print the shared doctor JSON object (schema_version, tool, status, exit_code, findings) instead of the --json list')
+                    help='print the shared doctor JSON object (schema_version, tool, status, '
+                         'exit_code, findings) instead of the --json list')
     ap.add_argument('--diagnostics', action='store_true',
                     help='also publish the findings once as diagnostic_msgs/DiagnosticArray on /diagnostics')
     ap.add_argument('--from-file', metavar='FILE',
-                    help='do not touch ROS: re-check findings saved earlier with --json (cross-checks, summary, exit code)')
+                    help='do not touch ROS: re-check findings saved earlier with --json '
+                         '(cross-checks, summary, exit code)')
     ap.add_argument('--expect-waiting', action='store_true',
                     help='WARN if WBC is already armed (Nav2 hand-over mode)')
     ap.add_argument('--external', action='store_true', default=True,

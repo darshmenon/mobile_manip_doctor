@@ -28,7 +28,8 @@ def shared_fields(tool, version, findings, exit_code=None):
 
 def envelope(tool, version, items, exit_code=None):
     """items: iterable of (level, code, message[, evidence])."""
-    return shared_fields(tool, version, [finding(i[1], i[0], i[2], i[3] if len(i) > 3 else None) for i in items],
+    return shared_fields(tool, version,
+                         [finding(i[1], i[0], i[2], i[3] if len(i) > 3 else None) for i in items],
                          exit_code)
 
 

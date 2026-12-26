@@ -192,6 +192,9 @@ _DIAG_LEVEL = {'OK': 0, 'WARN': 1, 'ERROR': 2, 'SKIP': 3}
 
 
 def to_diagnostics(findings: List[Finding], hardware_id: str = 'mobile_manip'):
-    """Findings as plain dicts shaped like diagnostic_msgs/DiagnosticStatus (level 0 OK, 1 WARN, 2 ERROR, 3 STALE)."""
+    """Findings as plain dicts shaped like diagnostic_msgs/DiagnosticStatus.
+
+    Level 0 OK, 1 WARN, 2 ERROR, 3 STALE.
+    """
     return [{'name': f'mobile_manip_doctor/{f.code}', 'level': _DIAG_LEVEL.get(f.level, 1),
              'message': f.message, 'hardware_id': hardware_id} for f in findings]
